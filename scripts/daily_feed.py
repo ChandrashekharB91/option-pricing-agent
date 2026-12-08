@@ -83,16 +83,22 @@ def nse_holiday(day) -> str:
     return ""
 
 
-def wait_until(hhmm: str, max_wait_min: int = 45) -> None:
+def wait_until(hhmm: str, max_wait_min: int = 45, now=None, sleep=None) -> bool:
+    """Wait until HH:MM IST if that is at most ``max_wait_min`` away. Returns False, without waiting, when the
+    target is further off than that (the run started far too early, e.g. in the night), so the caller can stop
+    instead of building the email from the previous session's quotes."""
     import time
 
     hh, mm = (int(x) for x in hhmm.split(":"))
-    now = datetime.now(IST)
+    now = now or datetime.now(IST)
     target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     secs = (target - now).total_seconds()
-    if 0 < secs <= max_wait_min * 60:
+    if secs > max_wait_min * 60:
+        return False
+    if secs > 0:
         print(f"Waiting until {hhmm} IST ({secs / 60:.1f} min) ...", flush=True)
-        time.sleep(secs)
+        (sleep or time.sleep)(secs)
+    return True
 
 
 def main() -> int:
@@ -150,8 +156,17 @@ def main() -> int:
         if holiday:
             print(f"NSE holiday today ({holiday}): nothing sent (use --force to override).")
             return 0
-    if a.at:
-        wait_until(a.at)
+    if a.at and not wait_until(a.at) and a.send and not a.force:
+        print(f"Started at {now:%H:%M} IST, too long before the {a.at} IST send time: nothing sent "
+              f"(a later scheduled run sends; use --force to override).")
+        return 0
+    if a.send and svc.mode == "live" and not a.force:
+        from optlib_app.closing import market_open
+
+        if not market_open(datetime.now(IST)):
+            print(f"Market not open at {datetime.now(IST):%H:%M} IST: quotes would be the previous session's, "
+                  f"so nothing sent (use --force to override).")
+            return 0
 
     feed = jobs.build(a.underlying)
     print(f"Feed for {feed['date']} (snapshot {feed['as_of'][11:16]} IST): {feed['underlying']} {feed['spot']:,.2f}, "

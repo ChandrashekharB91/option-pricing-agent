@@ -83,6 +83,14 @@ def _realised(closes: np.ndarray, days: int) -> Optional[float]:
     return float(np.std(r, ddof=1) * math.sqrt(252))
 
 
+def _before_open(as_of: datetime) -> bool:
+    """True when the snapshot was taken on a trading day before the 09:15 IST open (quotes not yet live)."""
+    from .closing import IST, OPEN
+
+    t = as_of.astimezone(IST) if as_of.tzinfo else as_of
+    return t.weekday() < 5 and t.time() < OPEN
+
+
 def _history_block(svc, as_of: date) -> dict:
     out = {"prev_close": None, "prev_date": None, "vix": None, "vix_prev": None, "vix_date": None,
            "rv20": None, "rv60": None, "ewma": None}
@@ -209,11 +217,14 @@ def build_feed(svc, underlying: str = "NIFTY", max_expiries: int = 4, history_pa
                       "zero": c.zero_rate(c.time(d))})
 
     refs = _reference_options(svc, surf, near, lot)
+    # Before 09:15 IST the index level is still the previous session's close, which is also hist["prev_close"]:
+    # a change computed then always reads 0.00%, so leave it out rather than print a false "unchanged".
+    live_change = bool(hist["prev_close"]) and not _before_open(as_of)
     feed = {
         "underlying": surf.underlying, "as_of": as_of.isoformat(), "date": as_of.date().isoformat(),
         "data_mode": svc.mode, "lot_size": lot, "spot": surf.spot, **{f"hist_{k}": v for k, v in hist.items()},
-        "change": surf.spot - hist["prev_close"] if hist["prev_close"] else None,
-        "change_pct": surf.spot / hist["prev_close"] - 1 if hist["prev_close"] else None,
+        "change": surf.spot - hist["prev_close"] if live_change else None,
+        "change_pct": surf.spot / hist["prev_close"] - 1 if live_change else None,
         "surface_status": surf.status, "calendar_violations": len(surf.calendar),
         "curve_label": c.label, "curve_age_days": c.age_days(),
         "expiries": expiries, "probabilities": probs, "open_interest": oi, "futures": futures, "rates": rates,

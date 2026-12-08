@@ -362,3 +362,31 @@ def test_backup_run_stops_before_building_when_already_sent(tmp_path, monkeypatc
     monkeypatch.setattr(jobs, "build", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not build")))
     r = jobs.send()
     assert r["skipped"] and r["sent"] == 0
+
+
+def test_daily_feed_does_not_send_when_started_far_too_early():
+    """A run started in the night (02 Dec issue went out at 03:25 IST) must not send pre-open numbers."""
+    import importlib.util
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    spec = importlib.util.spec_from_file_location("daily_feed", Path(__file__).resolve().parents[1] / "scripts" / "daily_feed.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ist = ZoneInfo("Asia/Kolkata")
+    slept = []
+    assert mod.wait_until("09:30", now=datetime(2026, 12, 2, 3, 25, tzinfo=ist), sleep=slept.append) is False
+    assert slept == []
+    assert mod.wait_until("09:30", now=datetime(2026, 12, 2, 9, 7, tzinfo=ist), sleep=slept.append) is True
+    assert slept == [23 * 60]
+    assert mod.wait_until("09:30", now=datetime(2026, 12, 2, 9, 37, tzinfo=ist), sleep=slept.append) is True
+
+
+def test_no_day_change_before_the_open():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    assert F._before_open(datetime(2026, 12, 2, 3, 25, tzinfo=ist))        # Wednesday, pre-open
+    assert not F._before_open(datetime(2026, 12, 2, 9, 30, tzinfo=ist))    # market open
+    assert not F._before_open(datetime(2026, 11, 27, 15, 20, tzinfo=ist))  # Friday closing snapshot
