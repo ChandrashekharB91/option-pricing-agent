@@ -191,6 +191,24 @@ def test_validator_withholds_wing_price_above_listed_offer(live_surface):
     assert any(c.name == "wing vs listed quotes" and c.status == "FAIL" for c in rep.checks)
 
 
+def test_svi_fit_fail_withholds_only_prices_that_use_svi(live_surface, monkeypatch):
+    """A failed SVI fit (e.g. under 75% of a noisy weekly smile within 0.25 vol pt) withholds SVI-based prices,
+    but a listed strike priced at its own market vol is only warned about."""
+    from optlib.svi import SVIFit
+
+    monkeypatch.setattr(SVIFit, "status", property(lambda self: "FAIL"))
+    listed = price_option(live_surface, 22500, date(2026, 10, 27), "call")
+    rep = validate(listed, live_surface)
+    svi_check = next(c for c in rep.checks if c.name == "SVI fit")
+    assert listed.vol_source == "market" and svi_check.status == "WARN" and rep.released
+    assert "own market vol" in svi_check.detail
+    for strike in (22525, 27500):  # between listed strikes (svi_adjusted) and in the wing (svi)
+        res = price_option(live_surface, strike, date(2026, 10, 27), "call")
+        rep = validate(res, live_surface)
+        assert res.vol_source != "market"
+        assert next(c for c in rep.checks if c.name == "SVI fit").status == "FAIL" and not rep.released
+
+
 def test_fit_range_and_four_expiry_snapshot():
     """Live 29 Oct 2026 snapshot: four expiries fit within +/-3 expected moves, no calendar arbitrage."""
     src, _ = snapshot_source(FIX / "upstox_live_nifty_4exp_20261029.json", FIX / "upstox_instruments_20261029.json")
